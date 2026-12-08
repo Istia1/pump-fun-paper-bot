@@ -27,12 +27,15 @@
 // The relaxation is still contrarian: it only ever buys falls.
 //
 // Exit, selling the whole position in one order:
-//   * rebound: price up 4.5% or more over the entry decision price, or
-//   * fast rebound: price up 3% or more over its price 6 slots ago, or
-//   * stop: price down 10% or more from the entry decision price, or
-//   * dead: held 90 slots without reaching 1.5% over entry, or
+//   * rebound: price up 9% or more over the entry decision price, or
+//   * stop: price down 7% or more from the entry decision price, or
+//   * dead: held 75 slots without reaching 2% over entry, or
 //   * stale: no trade on the coin for 60 slots, or
 //   * max hold: 150 slots, whatever the price.
+// No fast-rebound exit: selling a +3% bounce nets about nothing once the
+// per-order fixed fees plus the 95+30 bps curve fees on both legs (about
+// 3.3% of a 0.025 SOL stake) are paid, so a quick bounce must be allowed
+// to run to the full rebound target instead of being banked at breakeven.
 // At most 2 new buys per batch; exits are decided first. At most the
 // harness cap of 5 open positions is ever committed.
 //
@@ -61,7 +64,7 @@ const REBOUND_WINDOW = 6;
 const MIN_AGE_SLOTS = 60;
 const MIN_TRADES = 8;
 const MAX_HOLD_SLOTS = 150;
-const DEAD_SLOTS = 90;
+const DEAD_SLOTS = 75;
 const STALE_SLOTS = 60;
 const MIN_REAL_SOL = 2_000_000_000n;
 const MAX_REAL_SOL = 30_000_000_000n;
@@ -234,15 +237,11 @@ await runBot({
       const s = seenByMint.get(mint);
       const staleSlots = s === undefined ? 1_000_000 : batch.slot - s.lastTradeSlot;
       let exit = false;
-      if (priceAtLeast(now, h.entry, 10_450n, 10_000n)) exit = true; // +4.5% rebound.
-      else if (priceAtMost(now, h.entry, 9_000n, 10_000n)) exit = true; // -10% stop.
+      if (priceAtLeast(now, h.entry, 10_900n, 10_000n)) exit = true; // +9% rebound.
+      else if (priceAtMost(now, h.entry, 9_300n, 10_000n)) exit = true; // -7% stop.
       else if (heldSlots >= MAX_HOLD_SLOTS) exit = true;
-      else if (heldSlots >= DEAD_SLOTS && priceAtMost(now, h.entry, 10_150n, 10_000n)) exit = true;
+      else if (heldSlots >= DEAD_SLOTS && priceAtMost(now, h.entry, 10_200n, 10_000n)) exit = true;
       else if (staleSlots >= STALE_SLOTS) exit = true;
-      else if (s !== undefined) {
-        const old6 = obsAtOrBefore(s.tape, batch.slot - REBOUND_WINDOW);
-        if (old6 !== null && priceAtLeast(now, old6.price, 10_300n, 10_000n)) exit = true; // +3% in 6 slots.
-      }
       if (exit) {
         orders.push({
           side: "sell",
@@ -286,7 +285,7 @@ await runBot({
       const old6 = obsAtOrBefore(s.tape, batch.slot - REBOUND_WINDOW);
       if (nowObs === undefined || old18 === null || old6 === null) continue;
       const now = nowObs.price;
-      // Fall 9%-25% (strict) over 18 slots, and still falling over 6 slots.
+      // Fall 15%-30% (strict) over 18 slots, and still falling over 6 slots.
       if (!priceAtMost(now, old18.price, 10_000n - fallBps, 10_000n)) continue;
       if (priceAtMost(now, old18.price, 7_000n, 10_000n)) continue; // fell over 30%: collapse, skip.
       // Deceleration: the recent 6-slot fall must be proportionally smaller
