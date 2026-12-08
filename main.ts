@@ -13,8 +13,10 @@
 // Entry, per coin, at most once in the whole run:
 //   * the coin is at least 30 slots old (never a fresh launch),
 //   * at least 5 trades have been seen on it,
-//   * its price fell 12%-30% over the last 18 slots and at least 5% over
-//     the last 6 slots, so the fall is steep, recent, and not a collapse,
+//   * its price fell 15%-30% over the last 18 slots and at least 6% over
+//     the last 6 slots, with the fall decelerating (the last 6 slots fell
+//     proportionally less than the 12 slots before them), so the fall is
+//     steep, recent, exhausting, and not a collapse,
 //   * the most recent trade is a sell (buying into selling pressure),
 //   * its real SOL reserve is between 1 SOL and 40 SOL,
 //   * one fixed buy of 0.025 SOL, capped by the harness size cap
@@ -27,10 +29,10 @@
 // Exit, selling the whole position in one order:
 //   * rebound: price up 4.5% or more over the entry decision price, or
 //   * fast rebound: price up 3% or more over its price 6 slots ago, or
-//   * stop: price down 9% or more from the entry decision price, or
-//   * dead: held 120 slots without reaching 2% over entry, or
+//   * stop: price down 10% or more from the entry decision price, or
+//   * dead: held 90 slots without reaching 1.5% over entry, or
 //   * stale: no trade on the coin for 60 slots, or
-//   * max hold: 180 slots, whatever the price.
+//   * max hold: 150 slots, whatever the price.
 // At most 2 new buys per batch; exits are decided first. At most the
 // harness cap of 5 open positions is ever committed.
 //
@@ -58,8 +60,8 @@ const FALL_WINDOW = 18;
 const REBOUND_WINDOW = 6;
 const MIN_AGE_SLOTS = 60;
 const MIN_TRADES = 8;
-const MAX_HOLD_SLOTS = 180;
-const DEAD_SLOTS = 120;
+const MAX_HOLD_SLOTS = 150;
+const DEAD_SLOTS = 90;
 const STALE_SLOTS = 60;
 const MIN_REAL_SOL = 2_000_000_000n;
 const MAX_REAL_SOL = 30_000_000_000n;
@@ -233,9 +235,9 @@ await runBot({
       const staleSlots = s === undefined ? 1_000_000 : batch.slot - s.lastTradeSlot;
       let exit = false;
       if (priceAtLeast(now, h.entry, 10_450n, 10_000n)) exit = true; // +4.5% rebound.
-      else if (priceAtMost(now, h.entry, 9_100n, 10_000n)) exit = true; // -9% stop.
+      else if (priceAtMost(now, h.entry, 9_000n, 10_000n)) exit = true; // -10% stop.
       else if (heldSlots >= MAX_HOLD_SLOTS) exit = true;
-      else if (heldSlots >= DEAD_SLOTS && priceAtMost(now, h.entry, 10_200n, 10_000n)) exit = true;
+      else if (heldSlots >= DEAD_SLOTS && priceAtMost(now, h.entry, 10_150n, 10_000n)) exit = true;
       else if (staleSlots >= STALE_SLOTS) exit = true;
       else if (s !== undefined) {
         const old6 = obsAtOrBefore(s.tape, batch.slot - REBOUND_WINDOW);
@@ -254,8 +256,8 @@ await runBot({
     // Entries: one fixed-size contrarian buy per coin, at most once ever.
     const relaxed =
       boughtMints.size < 20 && batch.slot - firstSlot >= RELAX_AFTER_SLOTS;
-    const fallBps = relaxed ? 800n : 1200n; // 8% relaxed, 12% strict, over 18 slots.
-    const fall6Bps = relaxed ? 400n : 500n; // 4% relaxed, 5% strict, over 6 slots.
+    const fallBps = relaxed ? 1000n : 1500n; // 10% relaxed, 15% strict, over 18 slots.
+    const fall6Bps = relaxed ? 500n : 600n; // 5% relaxed, 6% strict, over 6 slots.
     const tx = state.txFeeLamports();
     let free = state.freeCashLamports();
     let room = state.hello.caps.max_open_positions - state.committedPositionCount();
@@ -287,6 +289,12 @@ await runBot({
       // Fall 9%-25% (strict) over 18 slots, and still falling over 6 slots.
       if (!priceAtMost(now, old18.price, 10_000n - fallBps, 10_000n)) continue;
       if (priceAtMost(now, old18.price, 7_000n, 10_000n)) continue; // fell over 30%: collapse, skip.
+      // Deceleration: the recent 6-slot fall must be proportionally smaller
+      // than the fall in the 12 slots before it, i.e. now/old6 >= old6/old18,
+      // cross-multiplied in bigints so selling is exhausting, not accelerating.
+      const decelLeft = now.vq * old18.price.vq * old6.price.vt * old6.price.vt;
+      const decelRight = now.vt * old18.price.vt * old6.price.vq * old6.price.vq;
+      if (decelLeft < decelRight) continue;
       if (!priceAtMost(now, old6.price, 10_000n - fall6Bps, 10_000n)) continue;
       const cap = state.maxBuyLamports(mint);
       const amount = cap < STAKE_LAMPORTS ? cap : STAKE_LAMPORTS;
