@@ -17,7 +17,12 @@
 //     the last 6 slots, with the fall decelerating (the last 6 slots fell
 //     proportionally less than the 12 slots before them), so the fall is
 //     steep, recent, exhausting, and not a collapse,
-//   * the most recent trade is a sell (buying into selling pressure),
+//   * the most recent trade is a sell preceded by a buy (two-sided tape
+//     still selling off, not a one-way dump with no buyers at all),
+//   * the fall is confirmed exhausted by a bounce: the price has risen
+//     at least 2% off the low of the last 18 slots, while still at least
+//     12% below the price 18 slots ago, so the buy is into a fall that
+//     has printed a bounce, not into a knife still falling,
 //   * its real SOL reserve is between 6 SOL and 30 SOL,
 //   * one fixed buy of 0.025 SOL, capped by the harness size cap
 //     (100 bps of the real reserve); skipped when the cap is under 0.015 SOL.
@@ -155,6 +160,20 @@ function obsAtOrBefore(tape: Obs[], slot: number): Obs | null {
     found = o;
   }
   return found;
+}
+
+/** The lowest price among observations at or after `fromSlot`, or null. */
+function lowSince(tape: Obs[], fromSlot: number): Price | null {
+  let low: Price | null = null;
+  for (const o of tape) {
+    if (o.slot < fromSlot) continue;
+    if (low === null) {
+      low = o.price;
+      continue;
+    }
+    if (o.price.vq * low.vt < low.vq * o.price.vt) low = o.price;
+  }
+  return low;
 }
 
 function pendingMint(mint: Pubkey): boolean {
@@ -299,6 +318,16 @@ await runBot({
       // than 12% in the last 6 slots is in freefall, not exhaustion, even
       // when the deceleration comparison above passes.
       if (priceAtMost(now, old6.price, 8_800n, 10_000n)) continue;
+      // Bounce confirmation: the price must already have bounced at least
+      // 2% off the low of the last 18 slots, while still sitting at least
+      // 12% below the price 18 slots ago. Buying the fall itself kept
+      // catching knives that never bounced; the bounce print is the first
+      // evidence the selling is exhausted. Still contrarian: the coin is
+      // bought deep below its recent price, never on a sustained rise.
+      const low18 = lowSince(s.tape, batch.slot - FALL_WINDOW);
+      if (low18 === null) continue;
+      if (!priceAtLeast(now, low18, 10_200n, 10_000n)) continue;
+      if (!priceAtMost(now, old18.price, 8_800n, 10_000n)) continue;
       const cap = state.maxBuyLamports(mint);
       const amount = cap < STAKE_LAMPORTS ? cap : STAKE_LAMPORTS;
       if (amount < MIN_BUY_LAMPORTS) continue;
