@@ -11,14 +11,14 @@
 // batch's `seq`; the vendored shim in vendor/makefun-bot.ts owns that wire.
 //
 // Entry, per coin, at most once in the whole run:
-//   * the coin is at least 30 slots old (never a fresh launch),
-//   * at least 5 trades have been seen on it,
+//   * the coin is at least 120 slots old (never a fresh launch),
+//   * at least 16 trades have been seen on it,
 //   * its price fell 15%-30% over the last 18 slots and at least 6% over
 //     the last 6 slots, with the fall decelerating (the last 6 slots fell
 //     proportionally less than the 12 slots before them), so the fall is
 //     steep, recent, exhausting, and not a collapse,
 //   * the most recent trade is a sell (buying into selling pressure),
-//   * its real SOL reserve is between 1 SOL and 40 SOL,
+//   * its real SOL reserve is between 6 SOL and 30 SOL,
 //   * one fixed buy of 0.025 SOL, capped by the harness size cap
 //     (100 bps of the real reserve); skipped when the cap is under 0.015 SOL.
 // When fewer than 20 distinct coins have been bought and 1500 slots have
@@ -61,12 +61,12 @@ const BUY_SLIPPAGE_BPS = 3000;
 const SELL_SLIPPAGE_BPS = 10_000;
 const FALL_WINDOW = 18;
 const REBOUND_WINDOW = 6;
-const MIN_AGE_SLOTS = 60;
-const MIN_TRADES = 8;
+const MIN_AGE_SLOTS = 120;
+const MIN_TRADES = 16;
 const MAX_HOLD_SLOTS = 150;
 const DEAD_SLOTS = 75;
 const STALE_SLOTS = 60;
-const MIN_REAL_SOL = 2_000_000_000n;
+const MIN_REAL_SOL = 6_000_000_000n;
 const MAX_REAL_SOL = 30_000_000_000n;
 const MAX_NEW_BUYS_PER_BATCH = 2;
 const RELAX_AFTER_SLOTS = 1500;
@@ -295,6 +295,10 @@ await runBot({
       const decelRight = now.vt * old18.price.vt * old6.price.vq * old6.price.vq;
       if (decelLeft < decelRight) continue;
       if (!priceAtMost(now, old6.price, 10_000n - fall6Bps, 10_000n)) continue;
+      // The recent fall must also be bounded: a coin still falling more
+      // than 12% in the last 6 slots is in freefall, not exhaustion, even
+      // when the deceleration comparison above passes.
+      if (priceAtMost(now, old6.price, 8_800n, 10_000n)) continue;
       const cap = state.maxBuyLamports(mint);
       const amount = cap < STAKE_LAMPORTS ? cap : STAKE_LAMPORTS;
       if (amount < MIN_BUY_LAMPORTS) continue;
