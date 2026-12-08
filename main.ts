@@ -74,7 +74,7 @@ const STALE_SLOTS = 60;
 const MIN_REAL_SOL = 4_000_000_000n;
 const MAX_REAL_SOL = 30_000_000_000n;
 const MAX_NEW_BUYS_PER_BATCH = 2;
-const RELAX_AFTER_SLOTS = 2200;
+const RELAX_AFTER_SLOTS = 1500;
 
 interface Price {
   vq: bigint;
@@ -283,9 +283,9 @@ await runBot({
 
     // Entries: one fixed-size contrarian buy per coin, at most once ever.
     const relaxed =
-      boughtMints.size < 18 && batch.slot - firstSlot >= RELAX_AFTER_SLOTS;
-    const fallBps = relaxed ? 1200n : 1500n; // 12% relaxed, 15% strict, over 18 slots.
-    const fall6Bps = relaxed ? 550n : 600n; // 5.5% relaxed, 6% strict, over 6 slots.
+      boughtMints.size < 20 && batch.slot - firstSlot >= RELAX_AFTER_SLOTS;
+    const fallBps = relaxed ? 1000n : 1500n; // 10% relaxed, 15% strict, over 18 slots.
+    const fall6Bps = relaxed ? 500n : 600n; // 5% relaxed, 6% strict, over 6 slots.
     const tx = state.txFeeLamports();
     let free = state.freeCashLamports();
     let room = state.hello.caps.max_open_positions - state.committedPositionCount();
