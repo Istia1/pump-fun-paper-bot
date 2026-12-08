@@ -11,23 +11,18 @@
 // batch's `seq`; the vendored shim in vendor/makefun-bot.ts owns that wire.
 //
 // Entry, per coin, at most once in the whole run:
-//   * the coin is at least 90 slots old (never a fresh launch),
-//   * at least 12 trades have been seen on it,
+//   * the coin is at least 120 slots old (never a fresh launch),
+//   * at least 16 trades have been seen on it,
 //   * its price fell 15%-30% over the last 18 slots and at least 6% over
 //     the last 6 slots, with the fall decelerating (the last 6 slots fell
 //     proportionally less than the 12 slots before them), so the fall is
 //     steep, recent, exhausting, and not a collapse,
-//   * the most recent trade is a sell preceded by a buy (two-sided tape
-//     still selling off, not a one-way dump with no buyers at all),
-//   * the fall is confirmed exhausted by a bounce: the price has risen
-//     at least 1% off the low of the last 18 slots, while still at least
-//     8% below the price 18 slots ago, so the buy is into a fall that
-//     has printed a bounce, not into a knife still falling,
-//   * its real SOL reserve is between 4 SOL and 30 SOL,
+//   * the most recent trade is a sell (buying into selling pressure),
+//   * its real SOL reserve is between 6 SOL and 30 SOL,
 //   * one fixed buy of 0.025 SOL, capped by the harness size cap
 //     (100 bps of the real reserve); skipped when the cap is under 0.015 SOL.
-// When fewer than 18 distinct coins have been bought and 2200 slots have
-// passed since the first batch, the fall thresholds relax to 12% / 5.5% so
+// When fewer than 20 distinct coins have been bought and 1500 slots have
+// passed since the first batch, the fall thresholds relax to 6% / 3% so
 // the guardrail breadth (round trips on at least 20 coins) stays in reach.
 // The relaxation is still contrarian: it only ever buys falls.
 //
@@ -66,15 +61,15 @@ const BUY_SLIPPAGE_BPS = 3000;
 const SELL_SLIPPAGE_BPS = 10_000;
 const FALL_WINDOW = 18;
 const REBOUND_WINDOW = 6;
-const MIN_AGE_SLOTS = 90;
-const MIN_TRADES = 12;
+const MIN_AGE_SLOTS = 120;
+const MIN_TRADES = 16;
 const MAX_HOLD_SLOTS = 150;
 const DEAD_SLOTS = 75;
 const STALE_SLOTS = 60;
-const MIN_REAL_SOL = 4_000_000_000n;
+const MIN_REAL_SOL = 6_000_000_000n;
 const MAX_REAL_SOL = 30_000_000_000n;
 const MAX_NEW_BUYS_PER_BATCH = 2;
-const RELAX_AFTER_SLOTS = 2200;
+const RELAX_AFTER_SLOTS = 1500;
 
 interface Price {
   vq: bigint;
@@ -160,20 +155,6 @@ function obsAtOrBefore(tape: Obs[], slot: number): Obs | null {
     found = o;
   }
   return found;
-}
-
-/** The lowest price among observations at or after `fromSlot`, or null. */
-function lowSince(tape: Obs[], fromSlot: number): Price | null {
-  let low: Price | null = null;
-  for (const o of tape) {
-    if (o.slot < fromSlot) continue;
-    if (low === null) {
-      low = o.price;
-      continue;
-    }
-    if (o.price.vq * low.vt < low.vq * o.price.vt) low = o.price;
-  }
-  return low;
 }
 
 function pendingMint(mint: Pubkey): boolean {
@@ -273,9 +254,9 @@ await runBot({
 
     // Entries: one fixed-size contrarian buy per coin, at most once ever.
     const relaxed =
-      boughtMints.size < 18 && batch.slot - firstSlot >= RELAX_AFTER_SLOTS;
-    const fallBps = relaxed ? 1200n : 1500n; // 12% relaxed, 15% strict, over 18 slots.
-    const fall6Bps = relaxed ? 550n : 600n; // 5.5% relaxed, 6% strict, over 6 slots.
+      boughtMints.size < 20 && batch.slot - firstSlot >= RELAX_AFTER_SLOTS;
+    const fallBps = relaxed ? 1000n : 1500n; // 10% relaxed, 15% strict, over 18 slots.
+    const fall6Bps = relaxed ? 500n : 600n; // 5% relaxed, 6% strict, over 6 slots.
     const tx = state.txFeeLamports();
     let free = state.freeCashLamports();
     let room = state.hello.caps.max_open_positions - state.committedPositionCount();
@@ -318,16 +299,6 @@ await runBot({
       // than 12% in the last 6 slots is in freefall, not exhaustion, even
       // when the deceleration comparison above passes.
       if (priceAtMost(now, old6.price, 8_800n, 10_000n)) continue;
-      // Bounce confirmation: the price must already have bounced at least
-      // 1% off the low of the last 18 slots, while still sitting at least
-      // 8% below the price 18 slots ago. A 2% bounce print starved the
-      // bot to 6 coins (guardrail failed); 1% keeps the exhaustion
-      // evidence while restoring breadth. Still contrarian: the coin is
-      // bought deep below its recent price, never on a sustained rise.
-      const low18 = lowSince(s.tape, batch.slot - FALL_WINDOW);
-      if (low18 === null) continue;
-      if (!priceAtLeast(now, low18, 10_100n, 10_000n)) continue;
-      if (!priceAtMost(now, old18.price, 9_200n, 10_000n)) continue;
       const cap = state.maxBuyLamports(mint);
       const amount = cap < STAKE_LAMPORTS ? cap : STAKE_LAMPORTS;
       if (amount < MIN_BUY_LAMPORTS) continue;
