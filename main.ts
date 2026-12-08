@@ -18,10 +18,11 @@
 //     proportionally less than the 12 slots before them), so the fall is
 //     steep, recent, exhausting, and not a collapse,
 //   * the most recent trade is a sell preceded by a buy (two-sided tape),
-//   * the fall is confirmed by a bounce: the price has risen at least
-//     0.5% off the low of the last 18 slots while still at least 8%
-//     below the price 18 slots ago, so the buy is into a fall that has
-//     printed a bounce, not into a knife still falling,
+//   * the fall is confirmed by a bounce: the price has printed a
+//     bounce of at least 0.5% off the trailing low of the last 18
+//     slots while still at least 8% below the price 18 slots ago,
+//     so the buy is into a fall that has demonstrated exhaustion,
+//     not into a knife still falling,
 //   * its real SOL reserve is between 4 SOL and 30 SOL,
 //   * one fixed buy of 0.025 SOL, capped by the harness size cap
 //     (100 bps of the real reserve); skipped when the cap is under 0.015 SOL.
@@ -161,18 +162,28 @@ function obsAtOrBefore(tape: Obs[], slot: number): Obs | null {
   return found;
 }
 
-/** The lowest price among observations at or after `fromSlot`, or null. */
-function lowSince(tape: Obs[], fromSlot: number): Price | null {
+/** True when the price has risen at least `bps` basis points off the
+ *  trailing low at some point since that low printed, within the window
+ *  starting at `fromSlot`. A bounce that printed and then retested the
+ *  low still counts: the selling exhaustion was demonstrated, even if
+ *  the price later dipped back to the low. */
+function bouncedOffLow(tape: Obs[], fromSlot: number, bps: bigint): boolean {
   let low: Price | null = null;
+  let bounced = false;
   for (const o of tape) {
     if (o.slot < fromSlot) continue;
     if (low === null) {
       low = o.price;
       continue;
     }
-    if (o.price.vq * low.vt < low.vq * o.price.vt) low = o.price;
+    if (o.price.vq * low.vt < low.vq * o.price.vt) {
+      low = o.price;
+      bounced = false;
+      continue;
+    }
+    if (priceAtLeast(o.price, low, 10_000n + bps, 10_000n)) bounced = true;
   }
-  return low;
+  return bounced;
 }
 
 function pendingMint(mint: Pubkey): boolean {
@@ -317,16 +328,15 @@ await runBot({
       // than 12% in the last 6 slots is in freefall, not exhaustion, even
       // when the deceleration comparison above passes.
       if (priceAtMost(now, old6.price, 8_800n, 10_000n)) continue;
-      // Bounce confirmation, calibrated to 0.5%: the price must already
-      // have bounced at least 0.5% off the low of the last 18 slots,
-      // while still sitting at least 8% below the price 18 slots ago.
-      // A 2% bounce print starved the bot to 6 coins and 1% to 15; 0.5%
-      // keeps the exhaustion evidence while restoring breadth. Still
+      // Bounce confirmation, latched: a 0.5% bounce off the trailing
+      // 18-slot low must have printed at some point since that low, while
+      // the price still sits at least 8% below the price 18 slots ago.
+      // Requiring the bounce to be live at the decision batch starved
+      // the bot to 16 coins; a printed bounce is the same exhaustion
+      // evidence even if the price retested the low afterwards. Still
       // contrarian: the coin is bought deep below its recent price,
       // never on a sustained rise.
-      const low18 = lowSince(s.tape, batch.slot - FALL_WINDOW);
-      if (low18 === null) continue;
-      if (!priceAtLeast(now, low18, 10_050n, 10_000n)) continue;
+      if (!bouncedOffLow(s.tape, batch.slot - FALL_WINDOW, 50n)) continue;
       if (!priceAtMost(now, old18.price, 9_200n, 10_000n)) continue;
       const cap = state.maxBuyLamports(mint);
       const amount = cap < STAKE_LAMPORTS ? cap : STAKE_LAMPORTS;
