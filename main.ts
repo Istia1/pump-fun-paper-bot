@@ -13,7 +13,7 @@
 // Entry, per coin, at most once in the whole run:
 //   * the coin is at least 30 slots old (never a fresh launch),
 //   * at least 5 trades have been seen on it,
-//   * its price fell 9%-25% over the last 18 slots and at least 4% over
+//   * its price fell 12%-30% over the last 18 slots and at least 5% over
 //     the last 6 slots, so the fall is steep, recent, and not a collapse,
 //   * the most recent trade is a sell (buying into selling pressure),
 //   * its real SOL reserve is between 1 SOL and 40 SOL,
@@ -25,12 +25,12 @@
 // The relaxation is still contrarian: it only ever buys falls.
 //
 // Exit, selling the whole position in one order:
-//   * rebound: price up 7% or more over the entry decision price, or
-//   * fast rebound: price up 4% or more over its price 6 slots ago, or
-//   * stop: price down 12% or more from the entry decision price, or
-//   * dead: held 180 slots without reaching 3% over entry, or
-//   * stale: no trade on the coin for 90 slots, or
-//   * max hold: 240 slots, whatever the price.
+//   * rebound: price up 4.5% or more over the entry decision price, or
+//   * fast rebound: price up 3% or more over its price 6 slots ago, or
+//   * stop: price down 9% or more from the entry decision price, or
+//   * dead: held 120 slots without reaching 2% over entry, or
+//   * stale: no trade on the coin for 60 slots, or
+//   * max hold: 180 slots, whatever the price.
 // At most 2 new buys per batch; exits are decided first. At most the
 // harness cap of 5 open positions is ever committed.
 //
@@ -56,13 +56,13 @@ const BUY_SLIPPAGE_BPS = 3000;
 const SELL_SLIPPAGE_BPS = 10_000;
 const FALL_WINDOW = 18;
 const REBOUND_WINDOW = 6;
-const MIN_AGE_SLOTS = 30;
-const MIN_TRADES = 5;
-const MAX_HOLD_SLOTS = 240;
-const DEAD_SLOTS = 180;
-const STALE_SLOTS = 90;
-const MIN_REAL_SOL = 1_000_000_000n;
-const MAX_REAL_SOL = 40_000_000_000n;
+const MIN_AGE_SLOTS = 60;
+const MIN_TRADES = 8;
+const MAX_HOLD_SLOTS = 180;
+const DEAD_SLOTS = 120;
+const STALE_SLOTS = 60;
+const MIN_REAL_SOL = 2_000_000_000n;
+const MAX_REAL_SOL = 30_000_000_000n;
 const MAX_NEW_BUYS_PER_BATCH = 2;
 const RELAX_AFTER_SLOTS = 1500;
 
@@ -82,6 +82,7 @@ interface Seen {
   trades: number;
   lastTradeSlot: number;
   lastTradeIsBuy: boolean;
+  prevTradeIsBuy: boolean;
   tape: Obs[];
   bought: boolean;
 }
@@ -121,6 +122,7 @@ function getSeen(mint: Pubkey, slot: number): Seen {
       trades: 0,
       lastTradeSlot: -1,
       lastTradeIsBuy: false,
+      prevTradeIsBuy: false,
       tape: [],
       bought: false,
     };
@@ -181,6 +183,7 @@ await runBot({
         });
       } else if (e.event === "TradeEvent") {
         s.trades += 1;
+        s.prevTradeIsBuy = s.lastTradeIsBuy;
         s.lastTradeSlot = e.slot;
         s.lastTradeIsBuy = e.is_buy;
         pushObs(s, e.slot, {
@@ -229,14 +232,14 @@ await runBot({
       const s = seenByMint.get(mint);
       const staleSlots = s === undefined ? 1_000_000 : batch.slot - s.lastTradeSlot;
       let exit = false;
-      if (priceAtLeast(now, h.entry, 10_700n, 10_000n)) exit = true; // +7% rebound.
-      else if (priceAtMost(now, h.entry, 8_800n, 10_000n)) exit = true; // -12% stop.
+      if (priceAtLeast(now, h.entry, 10_450n, 10_000n)) exit = true; // +4.5% rebound.
+      else if (priceAtMost(now, h.entry, 9_100n, 10_000n)) exit = true; // -9% stop.
       else if (heldSlots >= MAX_HOLD_SLOTS) exit = true;
-      else if (heldSlots >= DEAD_SLOTS && priceAtMost(now, h.entry, 10_300n, 10_000n)) exit = true;
+      else if (heldSlots >= DEAD_SLOTS && priceAtMost(now, h.entry, 10_200n, 10_000n)) exit = true;
       else if (staleSlots >= STALE_SLOTS) exit = true;
       else if (s !== undefined) {
         const old6 = obsAtOrBefore(s.tape, batch.slot - REBOUND_WINDOW);
-        if (old6 !== null && priceAtLeast(now, old6.price, 10_400n, 10_000n)) exit = true; // +4% in 6 slots.
+        if (old6 !== null && priceAtLeast(now, old6.price, 10_300n, 10_000n)) exit = true; // +3% in 6 slots.
       }
       if (exit) {
         orders.push({
@@ -251,8 +254,8 @@ await runBot({
     // Entries: one fixed-size contrarian buy per coin, at most once ever.
     const relaxed =
       boughtMints.size < 20 && batch.slot - firstSlot >= RELAX_AFTER_SLOTS;
-    const fallBps = relaxed ? 600n : 900n; // 6% relaxed, 9% strict, over 18 slots.
-    const fall6Bps = relaxed ? 300n : 400n; // 3% relaxed, 4% strict, over 6 slots.
+    const fallBps = relaxed ? 800n : 1200n; // 8% relaxed, 12% strict, over 18 slots.
+    const fall6Bps = relaxed ? 400n : 500n; // 4% relaxed, 5% strict, over 6 slots.
     const tx = state.txFeeLamports();
     let free = state.freeCashLamports();
     let room = state.hello.caps.max_open_positions - state.committedPositionCount();
@@ -266,8 +269,9 @@ await runBot({
       if (newBuys >= MAX_NEW_BUYS_PER_BATCH || room <= 0) break;
       const s = seenByMint.get(mint);
       if (s === undefined || s.bought || heldByMint.has(mint) || pendingMint(mint)) continue;
-      // The last trade must be a sell: buy into selling, not into buying.
-      if (s.lastTradeIsBuy) continue;
+      // The last trade must be a sell preceded by a buy: two-sided tape
+      // still selling off, not a one-way dump with no buyers at all.
+      if (s.lastTradeIsBuy || !s.prevTradeIsBuy) continue;
       const baseSlot = s.createdSlot ?? s.firstSlot;
       if (batch.slot - baseSlot < MIN_AGE_SLOTS) continue;
       if (s.trades < MIN_TRADES) continue;
@@ -282,7 +286,7 @@ await runBot({
       const now = nowObs.price;
       // Fall 9%-25% (strict) over 18 slots, and still falling over 6 slots.
       if (!priceAtMost(now, old18.price, 10_000n - fallBps, 10_000n)) continue;
-      if (priceAtMost(now, old18.price, 7_500n, 10_000n)) continue; // fell over 25%: collapse, skip.
+      if (priceAtMost(now, old18.price, 7_000n, 10_000n)) continue; // fell over 30%: collapse, skip.
       if (!priceAtMost(now, old6.price, 10_000n - fall6Bps, 10_000n)) continue;
       const cap = state.maxBuyLamports(mint);
       const amount = cap < STAKE_LAMPORTS ? cap : STAKE_LAMPORTS;
