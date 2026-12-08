@@ -19,7 +19,7 @@
 //     steep, recent, exhausting, and not a collapse,
 //   * the most recent trade is a sell preceded by a buy (two-sided tape),
 //   * the fall is confirmed by a bounce: the price has printed a
-//     bounce of at least 0.5% off the trailing low of the last 18
+//     bounce of at least 0.75% off the trailing low of the last 18
 //     slots while still at least 8% below the price 18 slots ago,
 //     so the buy is into a fall that has demonstrated exhaustion,
 //     not into a knife still falling,
@@ -328,15 +328,15 @@ await runBot({
       // than 12% in the last 6 slots is in freefall, not exhaustion, even
       // when the deceleration comparison above passes.
       if (priceAtMost(now, old6.price, 8_800n, 10_000n)) continue;
-      // Bounce confirmation, latched: a 0.5% bounce off the trailing
-      // 18-slot low must have printed at some point since that low, while
-      // the price still sits at least 8% below the price 18 slots ago.
-      // Requiring the bounce to be live at the decision batch starved
-      // the bot to 16 coins; a printed bounce is the same exhaustion
-      // evidence even if the price retested the low afterwards. Still
-      // contrarian: the coin is bought deep below its recent price,
-      // never on a sustained rise.
-      if (!bouncedOffLow(s.tape, batch.slot - FALL_WINDOW, 50n)) continue;
+      // Bounce confirmation, latched and calibrated to 0.75%: a 0.75%
+      // bounce off the trailing 18-slot low must have printed at some
+      // point since that low, while the price still sits at least 8%
+      // below the price 18 slots ago. 0.5% kept 20 coins at -0.0426 SOL
+      // before the exit tightening; 0.75% trades a little breadth for
+      // the stronger exhaustion evidence that carried the 31% win rate
+      // of the bounce-only runs. Still contrarian: the coin is bought
+      // deep below its recent price, never on a sustained rise.
+      if (!bouncedOffLow(s.tape, batch.slot - FALL_WINDOW, 75n)) continue;
       if (!priceAtMost(now, old18.price, 9_200n, 10_000n)) continue;
       const cap = state.maxBuyLamports(mint);
       const amount = cap < STAKE_LAMPORTS ? cap : STAKE_LAMPORTS;
