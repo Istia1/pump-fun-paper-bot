@@ -33,8 +33,8 @@
 //
 // Exit, selling the whole position in one order:
 //   * rebound: price up 9% or more over the entry decision price, or
-//   * stop: price down 7% or more from the entry decision price, or
-//   * dead: held 75 slots without reaching 2% over entry, or
+//   * stop: price down 5% or more from the entry decision price, or
+//   * dead: held 60 slots without reaching 2% over entry, or
 //   * stale: no trade on the coin for 60 slots, or
 //   * max hold: 150 slots, whatever the price.
 // No fast-rebound exit: selling a +3% bounce nets about nothing once the
@@ -69,7 +69,7 @@ const REBOUND_WINDOW = 6;
 const MIN_AGE_SLOTS = 90;
 const MIN_TRADES = 12;
 const MAX_HOLD_SLOTS = 150;
-const DEAD_SLOTS = 75;
+const DEAD_SLOTS = 60;
 const STALE_SLOTS = 60;
 const MIN_REAL_SOL = 4_000_000_000n;
 const MAX_REAL_SOL = 30_000_000_000n;
@@ -267,7 +267,7 @@ await runBot({
       const staleSlots = s === undefined ? 1_000_000 : batch.slot - s.lastTradeSlot;
       let exit = false;
       if (priceAtLeast(now, h.entry, 10_900n, 10_000n)) exit = true; // +9% rebound.
-      else if (priceAtMost(now, h.entry, 9_300n, 10_000n)) exit = true; // -7% stop.
+      else if (priceAtMost(now, h.entry, 9_500n, 10_000n)) exit = true; // -5% stop.
       else if (heldSlots >= MAX_HOLD_SLOTS) exit = true;
       else if (heldSlots >= DEAD_SLOTS && priceAtMost(now, h.entry, 10_200n, 10_000n)) exit = true;
       else if (staleSlots >= STALE_SLOTS) exit = true;
